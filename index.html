@@ -138,6 +138,11 @@ table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;p
  <div id="v-prof" hidden></div>
  <input type="file" id="gfile" accept=".json,application/json" aria-label="Súbor garmin-data.json" hidden>
  <input type="file" id="gshot" accept="image/*" multiple aria-label="Snímka obrazovky z hodiniek" hidden>
+ <div id="gkey" class="panel" hidden style="margin-top:24px"><h2>Garmin: načítať každé ráno samo</h2><p class="small" style="margin-top:-4px">Keď ráno prvýkrát otvoríš appku, stiahne sa spánok, HRV, pokojový tep a nové tréningy. Hodinky musia byť predtým zosynchronizované s Garmin Connect.</p>
+ <form id="gk-form" class="form" novalidate style="max-width:480px"><div><label for="gk-in">Tvoj Garmin API kľúč</label><input id="gk-in" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="small" style="margin:8px 0 0"><a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener" style="color:var(--blue)">Vytvoriť kľúč v Garmin Connect</a></p><button class="pri" type="submit">Uložiť kľúč a načítať</button></form>
+ <div id="gk-has" hidden><p class="small"><b>Kľúč je uložený v tomto zariadení.</b></p><div class="row"><button class="pri" id="gk-now" data-act="gsync" style="flex:0 1 auto">Načítať teraz</button><button class="ghost" id="gk-del" style="flex:0 1 auto">Odstrániť kľúč</button></div></div>
+ <div id="gk-msg" class="small" role="status" style="margin-top:8px"></div>
+ <p class="small mut" style="margin-bottom:0">Kľúč zostáva zašifrovaný len v tomto zariadení, v databáze nie je. Pri načítaní ním server tejto appky stiahne tvoje údaje a neukladá ho. V každom ďalšom zariadení ho vlož znova.</p></div>
  <div id="backup" class="panel" hidden style="margin-top:24px"><h2>Záloha dát</h2><p class="small" style="margin-top:-4px">Dáta sú v tvojom účte, ostatní používatelia ich nevidia. Záloha je pre istotu, napr. pred zrušením appky.</p><p class="small" id="acct"></p><p class="small" style="display:none"></p><div class="row"><button class="pri" id="bk-exp" style="flex:0 1 auto">Stiahnuť zálohu</button><label class="btnlike" style="flex:0 1 auto">Obnoviť zo zálohy<input type="file" id="bk-imp" accept="application/json,.json" hidden></label></div><div id="bk-msg" class="small" style="margin-top:8px"></div>
  <details style="margin-top:12px"><summary class="small" style="cursor:pointer;min-height:32px">Zmeniť heslo</summary><form id="pw-form" class="form" novalidate style="margin-top:8px;max-width:380px"><div><label for="pw-old">Terajšie heslo</label><input id="pw-old" type="password" autocomplete="current-password"></div><div><label for="pw-new">Nové heslo (aspoň 8 znakov)</label><input id="pw-new" type="password" autocomplete="new-password"></div><div><label for="pw-new2">Nové heslo ešte raz</label><input id="pw-new2" type="password" autocomplete="new-password"></div><button class="pri" id="pw-ok" type="submit">Uložiť nové heslo</button><div id="pw-msg" class="small" role="status"></div></form></details></div>
 </main>
@@ -307,7 +312,7 @@ async function importGarmin(raw){
  const days=[...byD.values()].sort((a,b)=>a.d.localeCompare(b.d)).slice(-60);
  /* raz importovaná aktivita sa už nevráti, ani keď ju zmažeš */
  const seen=new Set([...(old?.seen||[]),...list.filter(w=>w.g?.id).map(w=>w.g.id)]),age=num(prof?.age);
- const hrMax=age?220-age:Math.max(0,...raw.acts.map(a=>num(a.max)));
+ const hrMax=age?220-age:Math.max(0,num(old?.hrm),...raw.acts.map(a=>num(a.max)));
  const out=[],used=new Set();let added=0,joined=0,better=0;
  for(const a of raw.acts){
   const w=gWorkout(a,hrMax);if(!w)continue;
@@ -319,7 +324,7 @@ async function importGarmin(raw){
   const same=list.filter(x=>!x.g?.id&&!used.has(x.id)&&x.date===w.date&&x.type===w.type&&gap(x)<=6).sort((x,y)=>gap(x)-gap(y))[0];
   if(same){used.add(same.id);out.push({...same,min:num(same.min)||w.min,g:{...w.g,est:0}});joined++}else{out.push(w);added++}
  }
- garLocal={at:Date.now(),made:num(raw.made)||Date.now(),days,seen:[...seen].slice(-400)};
+ garLocal={hrm:Math.max(0,num(old?.hrm),...raw.acts.map(a=>num(a.max))),at:Date.now(),made:num(raw.made)||Date.now(),days,seen:[...seen].slice(-400)};
  const ok=saveJ(LGK+uidKey,garLocal);
  if(prof)await saveProfile(prof);
  if(out.length)await persist(...out);
@@ -387,7 +392,7 @@ $('gshot').addEventListener('change',e=>{const f=[...e.target.files];e.target.va
 const noEx=()=>list.filter(w=>w.type==='sila'&&w.g&&(!w.ex?.length||unkSets(w))&&dayAge(w.date)<=7);
 function garminHTML(o){
  const g=gar(),w=o.well,today=g?.days?.some(d=>d.s&&dayAge(d.d)===0);
- const btn=`<div class="row" style="margin-top:10px"><button class="${today?'ghost':'pri'}" data-act="mopen">${today?'Upraviť dnešné ráno':'Zapísať dnešné ráno'}</button>${imgOK?'<button class="ghost" data-act="shot">Nahrať snímku z hodiniek</button>':''}</div>${gMsg?`<p class="small" style="margin:8px 0 0">${esc(gMsg)}</p>`:''}${prof?.watch==='garmin'||g?.seen?.length?`<details style="margin-top:8px"><summary class="small" style="cursor:pointer;min-height:32px">Hromadný import z Garminu (počítač s Windows)</summary><p class="small mut" style="margin:4px 0 8px">Spusti garmin-sync.cmd a vyber súbor garmin-data.json.</p><button class="ghost" data-act="gimport">Importovať z Garminu</button></details>`:''}`;
+ const btn=`<div class="row" style="margin-top:10px"><button class="${today?'ghost':'pri'}" data-act="mopen">${today?'Upraviť dnešné ráno':'Zapísať dnešné ráno'}</button>${imgOK?'<button class="ghost" data-act="shot">Nahrať snímku z hodiniek</button>':''}${hasKey()&&prof?.watch==='garmin'?`<button class="ghost" data-act="gsync" ${gBusy?'disabled':''}>Načítať z Garminu</button>`:''}</div>${gMsg?`<p class="small" style="margin:8px 0 0">${esc(gMsg)}</p>`:''}${prof?.watch==='garmin'||g?.seen?.length?`<details style="margin-top:8px"><summary class="small" style="cursor:pointer;min-height:32px">Hromadný import z Garminu (počítač s Windows)</summary><p class="small mut" style="margin:4px 0 8px">Spusti garmin-sync.cmd a vyber súbor garmin-data.json.</p><button class="ghost" data-act="gimport">Importovať z Garminu</button></details>`:''}`;
  if(!g)return`<div class="panel" style="margin-top:20px"><h3>Spánok a tep</h3><p class="small mut" style="margin:6px 0 0">Zapíš, ako si spal, a regenerácia to zohľadní. HRV a pokojový tep nájdeš v appke k hodinkám.</p>${btn}</div>`;
  const rows=[{n:'Svaly',v:o.avg,t:'podľa zapísaných tréningov'},...(w?.parts||[])];
  return`<div class="panel" style="margin-top:20px"><h3>Z čoho sa to počíta</h3>${rows.map(p=>`<div class="bar" style="grid-template-columns:7em minmax(0,1fr) 3.2em"><span>${p.n}</span><span class="small mut">${esc(p.t)}</span><b style="color:${col(p.v)}">${p.v} %</b></div>`).join('')}
@@ -416,7 +421,7 @@ const exKey=e=>e.name+(e.side==='uni'&&sideMode(e.name)==='choice'?' (jednostran
 
 /* ---------- tabs ---------- */
 document.querySelector('nav').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;S.tab=b.dataset.tab;renderTabs()});
-function renderTabs(){document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===S.tab));for(const t of['kal','reg','pro','prof'])$('v-'+t).hidden=t!==S.tab;$('backup').hidden=S.tab!=='prof';if(S.tab==='reg')renderReg();if(S.tab==='pro')renderPro();if(S.tab==='prof')renderProf()}
+function renderTabs(){document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===S.tab));for(const t of['kal','reg','pro','prof'])$('v-'+t).hidden=t!==S.tab;$('backup').hidden=S.tab!=='prof';renderGk();if(S.tab==='reg')renderReg();if(S.tab==='pro')renderPro();if(S.tab==='prof')renderProf()}
 
 /* ---------- calendar ---------- */
 function renderCal(){
@@ -842,7 +847,7 @@ function renderProf(){
  const a=p.adj??=(prof?{goal:prof.goal,days:prof.days,run:prof.run,min:prof.min,exp:prof.exp,pri:[...(prof.pri||[])]}:{pri:[]});
  p.sports??=[];
  $('v-prof').innerHTML=`<div class="grid"><div>${sportsHTML(p.sports)}<div class="panel" style="margin-top:20px"><h2>Hodinky a spánok</h2><div class="form"><div><label for="pf-watch">Aké hodinky používaš?</label><select id="pf-watch">${opt(WATCH,p.watch||'')}</select></div>
- <p class="small mut">${p.watch?`Ráno otvor ${p.watch==='garmin'?'Garmin Connect':'appku k hodinkám'} a prepíš spánok, HRV a pokojový tep.${imgOK?' Alebo urob snímku obrazovky a nahraj ju, Claude ju prečíta pod tvojím účtom a obrázok sa tu neukladá. Rovnako sa dá nahrať aj tréning.':''}`:'Aj bez hodiniek môžeš zapísať, koľko si spal. Regenerácia to zohľadní.'}</p>
+ <p class="small mut">${p.watch?`Ráno otvor ${p.watch==='garmin'?'Garmin Connect':'appku k hodinkám'} a prepíš spánok, HRV a pokojový tep.${p.watch==='garmin'?' Alebo nižšie vlož svoj Garmin kľúč a načíta sa to samo.':''}${imgOK?' Alebo urob snímku obrazovky a nahraj ju, Claude ju prečíta pod tvojím účtom a obrázok sa tu neukladá. Rovnako sa dá nahrať aj tréning.':''}`:'Aj bez hodiniek môžeš zapísať, koľko si spal. Regenerácia to zohľadní.'}</p>
  <div class="row"><button class="ghost" data-act="mopen">Zapísať dnešné ráno</button></div></div></div><div class="panel" style="margin-top:20px"><h2>Čo chceš dosiahnuť?</h2>
  <div class="form"><div><label for="pf-text">Napíš to vlastnými slovami (nepovinné, ak máš šport). Appka si z toho sama odvodí plán.</label><textarea id="pf-text" style="min-height:120px" placeholder="napr. chcem nabrať svalovú hmotu, hlavne zadok. Do posilňovne chodím 3× týždenne, popri tom raz behám.">${esc(p.text)}</textarea></div>
  <details ${p.w||p.age||p.inj?'open':''}><summary class="small" style="cursor:pointer;min-height:32px">Pár údajov o sebe (nepovinné, spresní odporúčania)</summary>
@@ -872,7 +877,7 @@ $('v-prof').addEventListener('input',e=>{const t=e.target,p=S.pf;if(!p)return;
  else if(t.id.startsWith('pf-'))p[t.id.slice(3)]=t.value;
  else if(t.id.startsWith('sp-')){const[,i,f]=t.id.split('-');const x=p.sports[i];if(!x)return;x[f]=f==='main'?t.checked:t.value}else return;
  S.pfDirty=true;snap()});
-$('v-prof').addEventListener('change',e=>{if(e.target.id==='pf-watch'){renderProf();$('pf-watch').focus()}});
+$('v-prof').addEventListener('change',e=>{if(e.target.id==='pf-watch'){renderProf();renderGk();$('pf-watch').focus()}});
 async function evalGoal(){
  const p=S.pf,err=$('pferr');const text=(p.text||'').trim().slice(0,600);
  const sports=(p.sports||[]).map(x=>({name:String(x.name||'').trim().slice(0,40),days:[...new Set((x.days||[]).map(Number))].filter(d=>d>=0&&d<7).sort(),min:num(x.min)||60,int:x.int in INT?x.int:'m',main:!!x.main})).filter(x=>x.name);
@@ -982,6 +987,74 @@ function drawChart(){
 }
 let roW=0;const ro=new ResizeObserver(()=>{const w=document.body.clientWidth;if(w===roW)return;roW=w;if(S.tab==='pro')drawChart()});ro.observe(document.body);
 
+/* ---------- Garmin: automatické ranné načítanie ----------
+   Kľúč je len v tomto zariadení: zašifrovaný v localStorage, šifrovací kľúč je v IndexedDB a nedá sa z neho vyviezť.
+   Do databázy ani do zálohy sa nedostane. Serverová funkcia ho použije pri sťahovaní a neukladá ho. */
+const GKK='trening.gkey',GAK='trening.gauto',GDB='trening-kluc';
+let gBusy=false,gReady=0;
+const hasKey=()=>!!loadJ(GKK+uidKey,null);
+const idb=(mode,fn)=>new Promise((ok,no)=>{const r=indexedDB.open(GDB,1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onerror=()=>no(r.error);r.onsuccess=()=>{const d=r.result,t=d.transaction('k',mode),q=fn(t.objectStore('k'));t.oncomplete=()=>{d.close();ok(q.result)};t.onabort=()=>{d.close();no(t.error)}}});
+const b64e=b=>btoa(String.fromCharCode(...new Uint8Array(b))),b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function putKey(txt){
+ const k=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']),iv=crypto.getRandomValues(new Uint8Array(12));
+ const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(txt));
+ await idb('readwrite',s=>s.put(k,'k'+uidKey));
+ if(!saveJ(GKK+uidKey,{iv:b64e(iv),ct:b64e(ct)}))throw new Error('v prehliadači nie je miesto')
+}
+async function getKey(){
+ const c=loadJ(GKK+uidKey,null);if(!c)return null;
+ try{const k=await idb('readonly',s=>s.get('k'+uidKey));return k?new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(c.iv)},k,b64d(c.ct))):null}catch(e){return null}
+}
+function dropKey(){localStorage.removeItem(GKK+uidKey);localStorage.removeItem(GAK+uidKey);return idb('readwrite',s=>s.delete('k'+uidKey)).catch(()=>{})}
+function renderGk(){
+ const on=S.tab==='prof'&&!!sb&&((S.pf?S.pf.watch:prof?.watch)||'')==='garmin',k=hasKey();
+ $('gkey').hidden=!on;if(!on)return;
+ $('gk-form').hidden=k;$('gk-has').hidden=!k;$('gk-now').disabled=gBusy
+}
+const GERR={key:'Garmin kľúč neprijal. Vytvor si nový a vlož ho v Profile.',limit:'Garmin má priveľa požiadaviek, skús neskôr.',auth:'Prihlásenie vypršalo. Odhlás sa a prihlás znova.',garmin:'Garmin teraz neodpovedá, skús neskôr.',nofn:'Načítanie z Garminu ešte nie je na serveri zapnuté.'};
+async function gSync(manual){
+ if(gBusy||!db||!sb||prof?.watch!=='garmin'||!hasKey())return;
+ const say=t=>{gMsg=t;$('gk-msg').textContent=t;if(S.tab==='reg')renderReg()};
+ if(navigator.onLine===false){if(manual)say('Na načítanie z Garminu potrebuješ internet.');return}
+ const d=ymd(new Date()),old=loadJ(GAK+uidKey,{}),st=old.d===d?old:{d,n:0,at:0,last:old.last,bad:old.bad};
+ /* samo len od 4:00, kým nepríde dnešný spánok; najviac 6 pokusov denne, aspoň 15 min od seba */
+ if(!manual&&(document.hidden||new Date().getHours()<4||st.bad||st.ok||st.n>=6||Date.now()-st.at<9e5))return;
+ gBusy=true;if(!manual)st.n++;st.at=Date.now();saveJ(GAK+uidKey,st);renderGk();say('Načítavam z Garminu…');
+ const uk=uidKey;let err='';
+ try{
+  const key=await getKey();
+  if(!key){await dropKey();err='Uložený kľúč sa v tomto zariadení stratil. Vlož ho znova v Profile.'}
+  else{
+   const imp=new Set(list.filter(w=>w.type==='sila'&&w.g?.est&&!w.g.fit).map(w=>w.g.id));
+   const skip=[...new Set([...(gar()?.seen||[]),...list.filter(w=>w.g?.id).map(w=>w.g.id)])].filter(i=>!imp.has(i));
+   const days=st.last&&skip.length?Math.max(3,Math.min(28,dayAge(st.last)+3)):28;
+   const {data,error}=await withTO(sb.functions.invoke('garmin',{body:{key,today:d,days,skip}}),120000);
+   if(uk!==uidKey)return;
+   const c=error?(error.context?.status===404?'nofn':error.context?.status===401?'auth':'garmin'):data?.error;
+   if(c){err=GERR[c]||GERR.garmin;if(c==='key')st.bad=1}
+   else{
+    await importGarmin(data);const x=data.days.find(z=>z.d===d);st.last=d;st.ok=!!x?.s;st.bad=0;
+    say(gMsg+(x?.s?'':' Dnešný spánok tam ešte nie je: zosynchronizuj hodinky s Garmin Connect, skúsim to znova.')+(data.errs?.length?` Nepodarilo sa načítať: ${data.errs.join(', ')}.`:''));
+    if(!manual&&x?.s&&!S.m){mMsg=`Dobré ráno. Z Garminu je načítaný spánok ${hm(x.s)}${x.sc?', skóre '+x.sc:''}${x.hrv?', HRV '+x.hrv:''}${x.rhr?', pokojový tep '+x.rhr:''}.`;renderMorning()}
+   }
+  }
+ }catch(x){err=x?.message==='timeout'?GERR.garmin:'Načítanie z Garminu zlyhalo, skús neskôr.'}
+ finally{gBusy=false;if(uk===uidKey&&hasKey())saveJ(GAK+uidKey,st);if(err)say(err);renderGk()}
+ if(err&&!manual&&(st.bad||!hasKey())&&!S.m){mMsg=err;renderMorning()}
+}
+const gAuto=()=>{if(gReady===3)gSync(false)};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)gAuto()});
+document.addEventListener('click',e=>{if(e.target.closest('[data-act=gsync]'))gSync(true)});
+$('gk-form').onsubmit=async e=>{
+ e.preventDefault();const i=$('gk-in'),v=i.value.trim(),msg=$('gk-msg');
+ if(!/^[\x21-\x7e]{8,4000}$/.test(v)){msg.textContent='Vlož celý kľúč bez medzier.';return}
+ if(!prof){msg.textContent='Najprv vyplň a ulož profil, potom vlož kľúč.';return}
+ try{await putKey(v)}catch(x){msg.textContent='Kľúč sa v tomto prehliadači nepodarilo bezpečne uložiť.';return}
+ i.value='';localStorage.removeItem(GAK+uidKey);if(prof.watch!=='garmin')await saveProfile({...prof,watch:'garmin'});
+ renderGk();gSync(true)
+};
+$('gk-del').onclick=async()=>{await dropKey();$('gk-msg').textContent='Kľúč je z tohto zariadenia odstránený. Úplne ho zrušíš v Garmin Connect.';renderGk()};
+
 /* ---------- záloha (PWA) ---------- */
 $('bk-exp').addEventListener('click',()=>{
  const blob=new Blob([JSON.stringify({app:'trening',v:1,at:new Date().toISOString(),list,prof,checks},null,1)],{type:'application/json'});
@@ -1002,7 +1075,7 @@ $('bk-imp').addEventListener('change',async e=>{
 try{navigator.storage?.persist?.()}catch(e){}
 
 /* ---------- boot ---------- */
-function renderAll(){renderCal();if(!S.draft)renderSide();renderHead();if(S.tab==='reg')renderReg();if(S.tab==='pro')renderPro();if(S.tab==='prof'&&!S.pfDirty){S.pf=null;renderProf()}renderCheckin()}
+function renderAll(){renderCal();if(!S.draft)renderSide();renderHead();if(S.tab==='reg')renderReg();if(S.tab==='pro')renderPro();if(S.tab==='prof'&&!S.pfDirty){S.pf=null;renderProf()}renderGk();renderCheckin()}
 function start(data){
  if(data&&data.sel)S={...S,...data};
  garLocal=loadJ(LGK,null);list=loadLocal();prof=loadJ(LPK,null);checks=loadJ(LCK,[]);
@@ -1028,6 +1101,7 @@ function start(data){
     if(safe)try{localStorage.removeItem(LSK)}catch(e){}
     if(loc.length){list=mergePending(list,P+'/workouts');cacheSave();renderAll()}
    }
+   if(!sn.metadata?.fromCache){gReady|=2;gAuto()}
   },er=>{clearTimeout(to);setStatus('Chyba úložiska: '+(er?.message||er))});
   db.doc(P).onSnapshot(async sn=>{
    const pend=outbox().find(o=>o.path===P);prof=pend?pend.data:sn.exists?sn.data():null;if(!sn.metadata?.fromCache)cacheSave();
@@ -1035,7 +1109,7 @@ function start(data){
     if(!prof){const lp=loadJ(LPK,null);if(lp){prof=lp;queue({op:'set',path:P,data:lp})}}
     try{localStorage.removeItem(LPK)}catch(e){}
     profLoaded=true}
-   renderAll()
+   renderAll();if(!sn.metadata?.fromCache){gReady|=1;gAuto()}
   },er=>{profLoaded=true;renderAll()});
   db.collection(P+'/checkins').onSnapshot(sn=>{checks=mergePending(sn.docs.map(d=>d.data()),P+'/checkins');if(!sn.metadata?.fromCache){checksLoaded=true;cacheSave()}renderAll()},er=>{});
  })();
@@ -1079,6 +1153,7 @@ async function logout(){
  const n=outbox().length;
  if(n&&!confirm(n+' zmien ešte nie je odoslaných a odhlásením sa stratia. Odhlásiť aj tak?'))return;
  try{await sb?.auth.signOut()}catch(e){}
+ try{indexedDB.deleteDatabase(GDB)}catch(e){}
  for(const k of Object.keys(localStorage))if(k.startsWith('trening.'))localStorage.removeItem(k);
  location.reload();
 }

@@ -1,5 +1,5 @@
 /* Service worker: appka sa spustí aj bez internetu. Pri zmene súborov zvýš verziu V. */
-const V = 'trening-supa-v3';
+const V = 'trening-supa-v4';
 const FONTS = 'trening-fonts';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './maskable-512.png', './apple-touch-icon.png', './config.js', './supabase.js'];
 
