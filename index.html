@@ -140,9 +140,10 @@ table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;p
  <input type="file" id="gshot" accept="image/*" multiple aria-label="Snímka obrazovky z hodiniek" hidden>
  <div id="gkey" hidden style="border-left:4px solid var(--red);padding-left:14px"><h3>Načítať každé ráno samo</h3><p class="small" style="margin:4px 0 10px">Keď ráno prvýkrát otvoríš appku, stiahne sa spánok, HRV, pokojový tep a nové tréningy. Hodinky musia byť predtým zosynchronizované s Garmin Connect.</p>
  <form id="gk-form" class="form" novalidate style="max-width:480px"><div><label for="gk-in">Tvoj Garmin API kľúč</label><input id="gk-in" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></div><p class="small" style="margin:8px 0 0"><a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noopener" style="color:var(--blue)">Vytvoriť kľúč v Garmin Connect</a></p><button class="pri" type="submit">Uložiť kľúč a načítať</button></form>
- <div id="gk-has" hidden><p class="small"><b>Kľúč je uložený v tomto zariadení.</b></p><div class="row"><button class="pri" id="gk-now" data-act="gsync" style="flex:0 1 auto">Načítať teraz</button><button class="ghost" id="gk-del" style="flex:0 1 auto">Odstrániť kľúč</button></div></div>
+ <div id="gk-has" hidden><p class="small"><b id="gk-st"></b></p><div class="row"><button class="pri" id="gk-now" data-act="gsync" style="flex:0 1 auto">Načítať teraz</button><button class="ghost" id="gk-del" style="flex:0 1 auto">Odstrániť kľúč</button></div></div>
+ <form id="gk-pw" class="form" novalidate hidden style="max-width:480px;margin-top:12px"><div><label for="gk-pin" id="gk-pwt"></label><input id="gk-pin" type="password" autocomplete="current-password"></div><button class="pri" id="gk-pok" type="submit">Potvrdiť heslo</button></form>
  <div id="gk-msg" class="small" role="status" style="margin-top:8px"></div>
- <p class="small mut" style="margin-bottom:0">Kľúč zostáva zašifrovaný len v tomto zariadení, v databáze nie je. Pri načítaní ním server tejto appky stiahne tvoje údaje a neukladá ho. V každom ďalšom zariadení ho vlož znova.</p></div>
+ <p class="small mut" style="margin-bottom:0">Kľúč je v tvojom účte zašifrovaný tvojím heslom do appky, preto funguje vo všetkých tvojich zariadeniach a v databáze sa nedá prečítať. Ak ti heslo vytvoril niekto iný, najprv si ho nižšie zmeň. Pri načítaní server kľúč použije, ale neukladá ho.</p></div>
  <div id="backup" class="panel" hidden style="margin-top:24px"><h2>Záloha dát</h2><p class="small" style="margin-top:-4px">Dáta sú v tvojom účte, ostatní používatelia ich nevidia. Záloha je pre istotu, napr. pred zrušením appky.</p><p class="small" id="acct"></p><p class="small" style="display:none"></p><div class="row"><button class="pri" id="bk-exp" style="flex:0 1 auto">Stiahnuť zálohu</button><label class="btnlike" style="flex:0 1 auto">Obnoviť zo zálohy<input type="file" id="bk-imp" accept="application/json,.json" hidden></label></div><div id="bk-msg" class="small" style="margin-top:8px"></div>
  <details style="margin-top:12px"><summary class="small" style="cursor:pointer;min-height:32px">Zmeniť heslo</summary><form id="pw-form" class="form" novalidate style="margin-top:8px;max-width:380px"><div><label for="pw-old">Terajšie heslo</label><input id="pw-old" type="password" autocomplete="current-password"></div><div><label for="pw-new">Nové heslo (aspoň 8 znakov)</label><input id="pw-new" type="password" autocomplete="new-password"></div><div><label for="pw-new2">Nové heslo ešte raz</label><input id="pw-new2" type="password" autocomplete="new-password"></div><button class="pri" id="pw-ok" type="submit">Uložiť nové heslo</button><div id="pw-msg" class="small" role="status"></div></form></details></div>
 </main>
@@ -988,28 +989,58 @@ function drawChart(){
 let roW=0;const ro=new ResizeObserver(()=>{const w=document.body.clientWidth;if(w===roW)return;roW=w;if(S.tab==='pro')drawChart()});ro.observe(document.body);
 
 /* ---------- Garmin: automatické ranné načítanie ----------
-   Kľúč je len v tomto zariadení: zašifrovaný v localStorage, šifrovací kľúč je v IndexedDB a nedá sa z neho vyviezť.
-   Do databázy ani do zálohy sa nedostane. Serverová funkcia ho použije pri sťahovaní a neukladá ho. */
+   V účte je kľúč len zašifrovaný heslom používateľa (PBKDF2 + AES-GCM), odomkne sa až v jeho zariadení.
+   V zariadení je zašifrovaný kľúčom z IndexedDB, ktorý sa nedá vyviezť. Serverová funkcia ho použije pri sťahovaní a neukladá ho. */
 const GKK='trening.gkey',GAK='trening.gauto',GDB='trening-kluc';
-let gBusy=false,gReady=0,gWait=false;
-const hasKey=()=>!!loadJ(GKK+uidKey,null);
+let gBusy=false,gReady=0,gWait=false,gRem,gW=false,gBadW=false,gChain=Promise.resolve();
+const hasKey=()=>!!loadJ(GKK+uidKey,null),gPath=()=>P+'/secret/garmin';
 const idb=(mode,fn)=>new Promise((ok,no)=>{const r=indexedDB.open(GDB,1);r.onupgradeneeded=()=>r.result.createObjectStore('k');r.onerror=()=>no(r.error);r.onsuccess=()=>{const d=r.result,t=d.transaction('k',mode),q=fn(t.objectStore('k'));t.oncomplete=()=>{d.close();ok(q.result)};t.onabort=()=>{d.close();no(t.error)}}});
-const b64e=b=>btoa(String.fromCharCode(...new Uint8Array(b))),b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-async function putKey(txt){
- const k=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']),iv=crypto.getRandomValues(new Uint8Array(12));
- const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(txt));
+const b64e=b=>btoa(String.fromCharCode(...new Uint8Array(b))),b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0)),utf=s=>new TextEncoder().encode(s);
+const seal=async(k,txt)=>{const iv=crypto.getRandomValues(new Uint8Array(12));return{iv:b64e(iv),ct:b64e(await crypto.subtle.encrypt({name:'AES-GCM',iv},k,utf(txt)))}};
+const unseal=async(k,c)=>new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(c.iv)},k,b64d(c.ct)));
+async function putKey(txt,rid){
+ const k=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']),c=await seal(k,txt);
  await idb('readwrite',s=>s.put(k,'k'+uidKey));
- if(!saveJ(GKK+uidKey,{iv:b64e(iv),ct:b64e(ct)}))throw new Error('v prehliadači nie je miesto')
+ if(!saveJ(GKK+uidKey,{...c,rid}))throw new Error('v prehliadači nie je miesto')
 }
 async function getKey(){
  const c=loadJ(GKK+uidKey,null);if(!c)return null;
- try{const k=await idb('readonly',s=>s.get('k'+uidKey));return k?new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b64d(c.iv)},k,b64d(c.ct))):null}catch(e){return null}
+ try{const k=await idb('readonly',s=>s.get('k'+uidKey));return k?await unseal(k,c):null}catch(e){return null}
 }
-function dropKey(){localStorage.removeItem(GKK+uidKey);localStorage.removeItem(GAK+uidKey);return idb('readwrite',s=>s.delete('k'+uidKey)).catch(()=>{})}
+function dropLocal(){localStorage.removeItem(GKK+uidKey);localStorage.removeItem(GAK+uidKey);return idb('readwrite',s=>s.delete('k'+uidKey)).catch(()=>{})}
+/* kľúč odvodený z hesla: heslo sa neukladá, odvodený kľúč sa nedá z prehliadača vyviezť */
+const getW=()=>idb('readonly',s=>s.get('w'+uidKey)).then(w=>{gW=!!w;return w},()=>{gW=false;return null});
+async function setW(uid,pass){
+ const m=await crypto.subtle.importKey('raw',utf(pass),'PBKDF2',false,['deriveKey']);
+ const k=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:utf('trening-garmin:'+uid),iterations:600000},m,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+ await idb('readwrite',s=>s.put(k,'w.'+uid));gW=true;gBadW=false
+}
+async function pushKey(txt){
+ const w=await getW();if(!w)return false;
+ const rid=crypto.randomUUID(),data={v:1,rid,...await seal(w,txt)};
+ await putKey(txt,rid);gRem=data;gBadW=false;queue({op:'set',path:gPath(),data});return true
+}
+/* zladí toto zariadenie s účtom: nový kľúč prevezme, odstránený zmaže, ešte neprenesený odošle */
+const syncKey=()=>gChain=gChain.then(async()=>{
+ if(gRem===undefined)return;const uk=uidKey,loc=loadJ(GKK+uidKey,null);
+ if(gRem){
+  if(loc?.rid===gRem.rid)return;
+  const w=await getW();if(!w)return;let t;
+  try{t=await unseal(w,gRem);gBadW=false}catch(e){gBadW=true;return}
+  if(uk!==uidKey)return;await putKey(t,gRem.rid);localStorage.removeItem(GAK+uidKey);gAuto()
+ }else if(loc?.rid)await dropLocal();
+ else if(loc){const k=await getKey();if(k)await pushKey(k);else await getW()}
+}).catch(()=>{}).then(renderGk);
+function gSecret(sn){
+ const op=outbox().find(o=>o.path===gPath()),d=op?(op.op==='del'?null:op.data):sn.exists?sn.data():null;
+ gRem=d&&d.iv&&d.ct&&d.rid?d:null;return syncKey()
+}
 function renderGk(){
- const on=S.tab==='prof'&&!!sb&&((S.pf?S.pf.watch:prof?.watch)||'')==='garmin',k=hasKey();
+ const on=S.tab==='prof'&&!!sb&&((S.pf?S.pf.watch:prof?.watch)||'')==='garmin',k=hasKey(),ask=(!gW&&(k||!!gRem))||(gBadW&&!!gRem);
  $('gkey').hidden=!on;if(!on)return;
- $('gk-form').hidden=k;$('gk-has').hidden=!k;$('gk-now').disabled=gBusy
+ $('gk-form').hidden=k||(!gW&&!!gRem);$('gk-has').hidden=!k;$('gk-now').disabled=gBusy;$('gk-pw').hidden=!ask;
+ $('gk-pwt').textContent=k?'Aby to fungovalo aj v ostatných zariadeniach, potvrď raz heslo do tejto appky.':'Kľúč už máš v účte. Odomkni ho heslom do tejto appky.';
+ $('gk-st').textContent=gRem&&!ask?'Zapnuté vo všetkých tvojich zariadeniach.':'Zapnuté v tomto zariadení.'
 }
 const GERR={key:'Garmin kľúč neprijal. Vytvor si nový a vlož ho v Profile.',limit:'Garmin má priveľa požiadaviek, skús neskôr.',auth:'Prihlásenie vypršalo. Odhlás sa a prihlás znova.',garmin:'Garmin teraz neodpovedá, skús neskôr.',nofn:'Načítanie z Garminu ešte nie je na serveri zapnuté.'};
 async function gSync(manual){
@@ -1023,7 +1054,7 @@ async function gSync(manual){
  const uk=uidKey;let err='';
  try{
   const key=await getKey();
-  if(!key){await dropKey();err='Uložený kľúč sa v tomto zariadení stratil. Vlož ho znova v Profile.'}
+  if(!key){await dropLocal();await getW();err=gRem?'Uložený kľúč sa v tomto zariadení stratil. Odomkni ho heslom v Profile.':'Uložený kľúč sa v tomto zariadení stratil. Vlož ho znova v Profile.'}
   else{
    const imp=new Set(list.filter(w=>w.type==='sila'&&w.g?.est&&!w.g.fit).map(w=>w.g.id));
    const skip=[...new Set([...(gar()?.seen||[]),...list.filter(w=>w.g?.id).map(w=>w.g.id)])].filter(i=>!imp.has(i));
@@ -1048,11 +1079,26 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-act=gsync]'))gS
 $('gk-form').onsubmit=async e=>{
  e.preventDefault();const i=$('gk-in'),v=i.value.trim(),msg=$('gk-msg');
  if(!/^[\x21-\x7e]{8,4000}$/.test(v)){msg.textContent='Vlož celý kľúč bez medzier.';return}
- try{await putKey(v)}catch(x){msg.textContent='Kľúč sa v tomto prehliadači nepodarilo bezpečne uložiť.';return}
+ try{if(!await pushKey(v))await putKey(v)}catch(x){msg.textContent='Kľúč sa v tomto prehliadači nepodarilo bezpečne uložiť.';return}
  i.value='';localStorage.removeItem(GAK+uidKey);if(!prof){gWait=true;renderGk();msg.textContent='Kľúč je uložený. Teraz nižšie napíš cieľ a ulož profil, údaje sa potom načítajú samy.';return}if(prof.watch!=='garmin')await saveProfile({...prof,watch:'garmin'});
  renderGk();gSync(true)
 };
-$('gk-del').onclick=async()=>{await dropKey();$('gk-msg').textContent='Kľúč je z tohto zariadenia odstránený. Úplne ho zrušíš v Garmin Connect.';renderGk()};
+/* zariadenie prihlásené ešte pred prenosom kľúča nepozná heslo: potvrdí sa raz */
+$('gk-pw').onsubmit=async e=>{
+ e.preventDefault();const i=$('gk-pin'),pass=i.value,msg=$('gk-msg'),b=$('gk-pok');if(b.disabled||!cur)return;
+ if(!pass){msg.textContent='Zadaj heslo, ktorým sa prihlasuješ do tejto appky.';return}
+ if(navigator.onLine===false){msg.textContent='Na potvrdenie hesla potrebuješ internet.';return}
+ b.disabled=true;msg.textContent='Overujem…';
+ try{
+  const r=await withTO(sb.auth.signInWithPassword({email:cur.email,password:pass}),15000);
+  if(r.error){const k=authErr(r.error);msg.textContent=k==='cred'?'Heslo nesedí.':AUTHT[k]||'Nepodarilo sa: '+r.error.message;return}
+  await setW(cur.id,pass);i.value='';msg.textContent='';const loc=await getKey();await syncKey();
+  if(gBadW&&loc)await pushKey(loc);
+  msg.textContent=gBadW?'Kľúč v účte bol uložený ešte so starým heslom. Vlož ho znova.':hasKey()?'Hotovo. Vo všetkých zariadeniach sa kľúč po prihlásení odomkne sám.':''
+ }catch(x){msg.textContent='Nepodarilo sa, skús znova.'}
+ finally{b.disabled=false;renderGk()}
+};
+$('gk-del').onclick=async()=>{gRem=null;gBadW=false;queue({op:'del',path:gPath()});await dropLocal();$('gk-msg').textContent='Vypnuté vo všetkých zariadeniach. Samotný kľúč zrušíš v Garmin Connect.';renderGk()};
 
 /* ---------- záloha (PWA) ---------- */
 $('bk-exp').addEventListener('click',()=>{
@@ -1088,7 +1134,7 @@ function start(data){
   if(!uid)return local('Uložené v tomto zariadení');
   db=mkDB(uid);P='people/'+uid;uidKey='.'+uid;garLocal=loadJ(LGK+uidKey,null);
   const c=loadJ('trening.cache'+uidKey,null);if(c){list=mergePending(c.list||[],P+'/workouts');prof=c.prof||null;checks=c.checks||[];profLoaded=checksLoaded=!!c.prof;setStatus('Načítané z telefónu · pripájam cloud…');renderAll()}
-  flush();
+  flush();getW().then(renderGk);db.doc(gPath()).onSnapshot(gSecret);
   let migrated=false;
   db.collection(P+'/workouts').onSnapshot(async sn=>{clearTimeout(to);
    list=mergePending(sn.docs.map(d=>d.data()),P+'/workouts');if(!sn.metadata?.fromCache){setStatus('Uložené v cloude · '+list.length+' '+(list.length===1?'tréning':list.length>1&&list.length<5?'tréningy':'tréningov'));cacheSave()}renderAll();
@@ -1169,7 +1215,8 @@ $('lg-form').onsubmit=async e=>{
  try{r=await withTO(sb.auth.signInWithPassword({email,password}),15000)}catch(x){r={error:x}}
  $('lg-ok').disabled=false;
  if(r.error||!r.data?.user){const k=authErr(r.error);msg.textContent=k==='cred'?'E-mail alebo heslo nesedí.':AUTHT[k]||'Nepodarilo sa prihlásiť: '+(r.error?.message||'neznáma chyba');return}
- $('lg-pass').value='';msg.textContent='';boot(r.data.user);
+ $('lg-ok').disabled=true;try{await setW(r.data.user.id,password)}catch(x){}
+ $('lg-ok').disabled=false;$('lg-pass').value='';msg.textContent='';boot(r.data.user);
 };
 /* zmena hesla: najprv overí terajšie, aby ho nezmenil niekto s požičaným telefónom */
 $('pw-form').onsubmit=async e=>{
@@ -1183,9 +1230,11 @@ $('pw-form').onsubmit=async e=>{
  try{
   let r=await withTO(sb.auth.signInWithPassword({email:cur.email,password:o}),15000);
   if(r.error){const k=authErr(r.error);msg.textContent=k==='cred'?'Terajšie heslo nesedí.':AUTHT[k]||'Nepodarilo sa: '+r.error.message;return}
+  const gk=await getKey();
   r=await withTO(sb.auth.updateUser({password:n}),15000);
   if(r.error){const k=authErr(r.error);msg.textContent=/weak/i.test((r.error.code||'')+r.error.message)?'Heslo je príliš slabé, zvoľ dlhšie.':AUTHT[k]||'Nepodarilo sa: '+r.error.message;return}
-  $('pw-form').reset();msg.textContent='Heslo je zmenené.'
+  try{await setW(cur.id,n);if(gk)await pushKey(gk)}catch(x){}
+  $('pw-form').reset();msg.textContent='Heslo je zmenené.';renderGk()
  }catch(x){msg.textContent=AUTHT[authErr(x)]||'Nepodarilo sa: '+(x?.message||x)}
  finally{$('pw-ok').disabled=false}
 };
