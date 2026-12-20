@@ -1,7 +1,7 @@
 /* Service worker: appka sa spustí aj bez internetu. Pri zmene súborov zvýš verziu V. */
-const V = 'trening-supa-v2';
+const V = 'trening-supa-v3';
 const FONTS = 'trening-fonts';
-const CORE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png', './config.js', './vendor/supabase.js'];
+const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './maskable-512.png', './apple-touch-icon.png', './config.js', './supabase.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
