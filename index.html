@@ -82,6 +82,7 @@ main.wrap{padding-block:24px 48px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:24px}
 .kpi{background:var(--card);border-radius:14px;padding:14px}.kpi .v{font-family:"Barlow Condensed",sans-serif;font-size:40px;font-weight:700;line-height:1.05}
 .kpi .l{font-size:14px;color:var(--mut)}
+.cmp{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 5.6em;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}.ctrack{position:relative;height:14px;background:linear-gradient(var(--line),var(--line)) center/2px 100% no-repeat}.ctrack i{position:absolute;top:0;bottom:0}.ctrack .cu{left:calc(50% + 1px);border-radius:0 4px 4px 0}.ctrack .cd{right:calc(50% + 1px);border-radius:4px 0 0 4px}.cv{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .wk{display:grid;grid-template-columns:4.5em minmax(0,1fr) 5.5em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
 .wk .track{height:18px}.wk b{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}}
@@ -132,6 +133,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;p
    <div class="legend"><span><i class="dot t-sila"></i>Sila</span><span><i class="dot t-beh"></i>Beh</span><span><i class="dot t-sport"></i>Šport</span><span><i class="dot plan"></i>Plánovaný šport</span><button class="ghost sm" data-act="today">Dnes</button></div>
   </div>
   <div class="panel" id="side"></div>
+  <div id="cmp" class="panel" hidden></div>
  </div>
  <div id="v-reg" hidden></div>
  <div id="v-pro" hidden></div>
@@ -391,6 +393,33 @@ Vráť iba JSON objekt:
 }
 $('gshot').addEventListener('change',e=>{const f=[...e.target.files];e.target.value='';readShot(f)});
 const noEx=()=>list.filter(w=>w.type==='sila'&&w.g&&(!w.ex?.length||unkSets(w))&&dayAge(w.date)<=7);
+/* ---------- hlavná stránka: najťažšia séria v poslednom silovom tréningu oproti minulému razu ---------- */
+const topSet=e=>(e.sets||[]).filter(s=>num(s.r)>0).reduce((a,s)=>!a||num(s.kg)>num(a.kg)||(num(s.kg)===num(a.kg)&&num(s.r)>num(a.r))?s:a,null);
+/* rovnaký cvik môže byť v tréningu viackrát (hodinky ho rozdelia): berie sa najťažšia séria zo všetkých častí */
+const topOf=(w,k)=>topSet({sets:(w.ex||[]).filter(x=>exKey(x).toLowerCase()===k).flatMap(x=>x.sets||[])});
+function cmpData(){
+ const s=sorted().filter(w=>w.type==='sila'&&tstamp(w)<=Date.now()&&(w.ex||[]).some(topSet)),w=s.at(-1);if(!w)return null;
+ const rows=[],seen=new Set();let unk=0;
+ for(const e of w.ex){const k=exKey(e).toLowerCase();if(seen.has(k)||!topSet(e))continue;seen.add(k);
+  if(isUnk(e.name)){unk++;continue}
+  const t=topOf(w,k);let p=null,pw=null;
+  for(let i=s.length-2;i>=0&&!p;i--){const x=topOf(s[i],k);if(x){p=x;pw=s[i]}}
+  /* bez váhy (vlastná váha) sa porovnávajú opakovania */
+  const bw=!num(t.kg)&&!!p&&!num(p.kg),a=p?(bw?num(p.r):num(p.kg)):0,b=bw?num(t.r):num(t.kg);
+  rows.push({name:e.name,uni:e.side==='uni',t,p,pw,bw,pct:p&&a?(b-a)/a*100:null})}
+ return{w,rows,unk}
+}
+function renderCmp(){
+ const el=$('cmp'),d=cmpData();if(!d||!d.rows.length&&!d.unk){el.hidden=true;return}el.hidden=false;
+ const pc=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toLocaleString('sk-SK',{maximumFractionDigits:1})+' %';
+ const lab=(s,bw)=>bw?`${num(s.r)} opak.`:`${num(s.kg).toLocaleString('sk-SK')} kg × ${num(s.r)}`;
+ const sc=Math.max(10,...d.rows.map(r=>Math.abs(r.pct||0))),up=d.rows.filter(r=>r.pct>0).length,dn=d.rows.filter(r=>r.pct<0).length;
+ el.innerHTML=`<h2 style="margin-bottom:4px">Váhy oproti minulému tréningu</h2><p class="small mut" style="margin:0 0 8px">Posledný silový tréning ${fmtD(d.w.date)}: najťažšia séria každého cviku oproti minulému razu.${up||dn?` Lepšie ${up}, horšie ${dn}.`:''}</p>${d.unk?`<p class="small" style="margin:0 0 8px">${d.unk===1?'1 nepomenovaný cvik sa neporovnáva':d.unk<5?d.unk+' nepomenované cviky sa neporovnávajú':d.unk+' nepomenovaných cvikov sa neporovnáva'}. Pomenuj ${d.unk===1?'ho':'ich'} v kalendári pri tréningu ${fmtD(d.w.date)}.</p>`:''}`
+ +d.rows.map(r=>{const v=r.pct,c=v>0?'var(--ok)':v<0?'var(--bad)':'var(--mut)',w=v===null?0:Math.abs(v)/sc*50;
+  return `<div class="cmp"><div><b>${esc(r.name)}</b>${r.uni?' <span class="mut small">(na stranu)</span>':''}<div class="small mut">${r.p?`${lab(r.p,r.bw)} → <b style="color:var(--ink)">${lab(r.t,r.bw)}</b> · minule ${fmtD(r.pw.date)}`:`${lab(r.t,!num(r.t.kg))} · prvýkrát, nie je s čím porovnať`}</div></div>
+  <div class="ctrack" aria-hidden="true">${w?`<i class="${v>0?'cu':'cd'}" style="width:${w}%;background:${c}"></i>`:''}</div>
+  <b class="cv">${v===null?'<span class="mut">nový</span>':`<span style="color:${c}" aria-hidden="true">${v>0?'▲':v<0?'▼':'='}</span> ${pc(v)}`}</b></div>`}).join('')
+}
 /* ---------- grafy za posledných 7 dní: jeden ukazovateľ na graf, každý s vlastnou osou ---------- */
 function week7(){const g=gar(),o=[];for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const k=ymd(d);o.push({k,day:DOW[(d.getDay()+6)%7],dt:d.getDate()+'. '+(d.getMonth()+1)+'.',x:(g?.days||[]).find(z=>z.d===k)||{}})}return o}
 function miniChart(days,key,name,unit,ref){
@@ -1147,11 +1176,11 @@ $('bk-imp').addEventListener('change',async e=>{
 try{navigator.storage?.persist?.()}catch(e){}
 
 /* ---------- boot ---------- */
-function renderAll(){renderCal();if(!S.draft)renderSide();renderHead();if(S.tab==='reg')renderReg();if(S.tab==='pro')renderPro();if(S.tab==='prof'&&!S.pfDirty&&!$('gkey').contains(document.activeElement)){S.pf=null;renderProf()}renderGk();renderCheckin()}
+function renderAll(){renderCal();renderCmp();if(!S.draft)renderSide();renderHead();if(S.tab==='reg')renderReg();if(S.tab==='pro')renderPro();if(S.tab==='prof'&&!S.pfDirty&&!$('gkey').contains(document.activeElement)){S.pf=null;renderProf()}renderGk();renderCheckin()}
 function start(data){
  if(data&&data.sel)S={...S,...data};
  garLocal=loadJ(LGK,null);list=loadLocal();prof=loadJ(LPK,null);checks=loadJ(LCK,[]);
- renderTabs();renderCal();renderSide();renderHead();renderMorning();
+ renderTabs();renderCal();renderCmp();renderSide();renderHead();renderMorning();
  setStatus('Pripájam úložisko…');
  const tick=()=>{if(!document.hidden&&S.tab==='reg'&&!document.querySelector('#aiout.ai'))renderReg()};setInterval(tick,60000);document.addEventListener('visibilitychange',tick);
  const to=setTimeout(()=>{if(!db)setStatus('Uložené v tomto zariadení')},10000);
